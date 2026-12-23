@@ -1,9 +1,13 @@
 
 import axios from 'axios'
 
-// Create a shared Axios instance for backend API requests
+// Use Railway backend in production and localhost during local development
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
+
+// Create a shared Axios instance
 const API = axios.create({
- baseURL: 'http://localhost:5000/api',
+  baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -12,10 +16,8 @@ const API = axios.create({
 // Automatically attach the logged-in user's JWT token
 API.interceptors.request.use(
   (config) => {
-    // Read the token saved during login
     const token = localStorage.getItem('token')
 
-    // Send the token with protected API requests
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
