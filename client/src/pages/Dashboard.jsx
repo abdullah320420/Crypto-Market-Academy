@@ -411,7 +411,8 @@ function Dashboard() {
             : 'ws:'
 
         const socketUrl =
-          `${protocol}//${window.location.hostname}:5000/ws/market`
+  import.meta.env.VITE_WS_URL ||
+  `${protocol}//${window.location.hostname}:5000/ws/market`
 
         marketSocket = new WebSocket(socketUrl)
 
