@@ -1,6 +1,5 @@
 
 const express = require("express");
-// Create an HTTP server that supports Express and WebSocket
 const http = require("http");
 const cors = require("cors");
 require("dotenv").config();
@@ -28,8 +27,6 @@ createMarketWebSocket(server);
 
 // Middleware
 app.use(cors());
-
-// Increase JSON payload limit for Base64 profile pictures
 app.use(express.json({ limit: "8mb" }));
 
 // Test Route
@@ -52,17 +49,19 @@ app.use("/api/backtest", backtestRoutes);
 
 // Server Configuration
 const PORT = process.env.PORT || 5000;
+const HOST = "0.0.0.0";
 
 const startServer = async () => {
   await connectDB();
 
-  // Start automatic Futures SL/TP monitoring
   startFuturesMonitor();
 
-  // Start shared HTTP server
-  server.listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`);
+  server.listen(PORT, HOST, () => {
+    console.log(`Server is running on ${HOST}:${PORT}`);
   });
 };
 
-startServer();
+startServer().catch((error) => {
+  console.error("Server startup failed:", error);
+  process.exit(1);
+});
