@@ -18,6 +18,10 @@ import {
 } from '../services/marketService'
 
 import {
+  subscribeToMarketSocket,
+} from '../services/marketWebSocket'
+
+import {
   getDemoAccount,
   getFuturesPositions,
 } from '../services/demoTradingService'
@@ -392,139 +396,46 @@ function Dashboard() {
     }
   }, [])
 
-  // Connect to backend live market WebSocket.
-  // Automatically use the current browser hostname.
-  // REST polling remains available as fallback.
+  // Subscribe to the shared market WebSocket.
+  // The connection remains alive when Dashboard unmounts.
   useEffect(() => {
-    let marketSocket = null
-    let reconnectTimer = null
-    let reconnectAttempts = 0
     let isMounted = true
 
-    const connectMarketSocket = () => {
-      if (!isMounted) return
+    const unsubscribe = subscribeToMarketSocket(
+      ({ data, connected, updatedAt }) => {
+        if (!isMounted) return
 
-      try {
-        const protocol =
-          window.location.protocol === 'https:'
-            ? 'wss:'
-            : 'ws:'
+        setMarketSocketConnected(connected)
 
-        const socketUrl =
-  import.meta.env.VITE_WS_URL ||
-  `${protocol}//${window.location.hostname}:5000/ws/market`
+        // Restore the latest cached market data immediately.
+        if (data) {
+          const validPayload =
+            Array.isArray(data.topCoins) &&
+            Array.isArray(data.gainers) &&
+            Array.isArray(data.losers)
 
-        marketSocket = new WebSocket(socketUrl)
-
-        marketSocket.onopen = () => {
-          if (!isMounted) return
-
-          reconnectAttempts = 0
-
-          setMarketSocketConnected(true)
-
-          console.log(
-            'Live market WebSocket connected.'
-          )
-        }
-
-        marketSocket.onmessage = (event) => {
-          try {
-            const liveData = JSON.parse(event.data)
-
-            const validPayload =
-              liveData &&
-              Array.isArray(liveData.topCoins) &&
-              Array.isArray(liveData.gainers) &&
-              Array.isArray(liveData.losers)
-
-            if (!validPayload || !isMounted) return
-
-            lastWebSocketUpdateRef.current = Date.now()
-
+          if (validPayload) {
             setMarketData((previous) => ({
               ...previous,
-              ...liveData,
+              ...data,
             }))
+
+            lastWebSocketUpdateRef.current =
+              updatedAt || Date.now()
 
             setMarketError('')
             setMarketLoading(false)
-          } catch (error) {
-            console.error(
-              'Live market update error:',
-              error.message
-            )
           }
         }
-
-        marketSocket.onerror = () => {
-          // onclose handles reconnection
-        }
-
-        marketSocket.onclose = () => {
-          if (!isMounted) return
-
-          setMarketSocketConnected(false)
-
-          reconnectAttempts += 1
-
-          const reconnectDelay = Math.min(
-            2000 * reconnectAttempts,
-            30000
-          )
-
-          console.warn(
-            `Market WebSocket disconnected. Retrying in ${
-              reconnectDelay / 1000
-            } seconds.`
-          )
-
-          if (reconnectTimer) {
-            clearTimeout(reconnectTimer)
-          }
-
-          reconnectTimer = setTimeout(
-            connectMarketSocket,
-            reconnectDelay
-          )
-        }
-      } catch (error) {
-        if (!isMounted) return
-
-        setMarketSocketConnected(false)
-
-        reconnectAttempts += 1
-
-        const reconnectDelay = Math.min(
-          2000 * reconnectAttempts,
-          30000
-        )
-
-        reconnectTimer = setTimeout(
-          connectMarketSocket,
-          reconnectDelay
-        )
-
-        console.warn(
-          'Market WebSocket connection failed:',
-          error.message
-        )
       }
-    }
-
-    connectMarketSocket()
+    )
 
     return () => {
       isMounted = false
 
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer)
-      }
-
-      if (marketSocket) {
-        marketSocket.onclose = null
-        marketSocket.close()
-      }
+      // Only unsubscribe this Dashboard component.
+      // Do not close the shared WebSocket connection.
+      unsubscribe()
     }
   }, [])
 
