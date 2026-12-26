@@ -18,26 +18,23 @@ import {
 } from 'lucide-react'
 
 const initialCoins = [
-  { name: 'Bitcoin', symbol: 'BTC/USDT', price: '96,420.50', change: '+2.45%', positive: true },
-  { name: 'Ethereum', symbol: 'ETH/USDT', price: '3,245.80', change: '+1.82%', positive: true },
-  { name: 'Solana', symbol: 'SOL/USDT', price: '185.30', change: '-1.24%', positive: false },
-  { name: 'XRP', symbol: 'XRP/USDT', price: '2.42', change: '+3.16%', positive: true },
-  { name: 'BNB', symbol: 'BNB/USDT', price: '645.20', change: '+0.85%', positive: true },
-  { name: 'Dogecoin', symbol: 'DOGE/USDT', price: '0.32', change: '-0.75%', positive: false },
-  { name: 'Cardano', symbol: 'ADA/USDT', price: '0.89', change: '+1.20%', positive: true },
+  { name: 'Bitcoin', symbol: 'BTC/USDT', price: null, change: 0, positive: true },
+  { name: 'Ethereum', symbol: 'ETH/USDT', price: null, change: 0, positive: true },
+  { name: 'Solana', symbol: 'SOL/USDT', price: null, change: 0, positive: true },
+  { name: 'XRP', symbol: 'XRP/USDT', price: null, change: 0, positive: true },
+  { name: 'BNB', symbol: 'BNB/USDT', price: null, change: 0, positive: true },
+  { name: 'Dogecoin', symbol: 'DOGE/USDT', price: null, change: 0, positive: true },
+  { name: 'Cardano', symbol: 'ADA/USDT', price: null, change: 0, positive: true },
 ]
 
 const timeframes = ['1m', '5m', '15m', '1H', '4H', '1D', '1W']
 const indicators = ['RSI', 'EMA']
 const emaPeriods = [9, 20, 30, 50, 100, 200]
-
 const CHART_CANDLE_LIMIT = 500
 
 const formatPrice = (price) => {
   const value = Number(price)
-
   if (!Number.isFinite(value)) return '—'
-
   return value.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -46,24 +43,63 @@ const formatPrice = (price) => {
 
 const formatChange = (change) => {
   const value = Number(change)
-
   if (!Number.isFinite(value)) return '0.00%'
-
-  const sign = value > 0 ? '+' : ''
-  return `${sign}${value.toFixed(2)}%`
+  return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`
 }
 
 const formatVolume = (volume) => {
   const value = Number(volume)
-
   if (!Number.isFinite(value)) return '—'
-
   if (value >= 1e9) return `$${(value / 1e9).toFixed(2)}B`
   if (value >= 1e6) return `$${(value / 1e6).toFixed(2)}M`
+  return `$${value.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
+}
 
-  return `$${value.toLocaleString('en-US', {
-    maximumFractionDigits: 2,
-  })}`
+const toNumberOrNull = (value) => {
+  if (value === null || value === undefined || value === '') return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
+}
+
+const getMarketWebSocketUrl = () => {
+  const configuredWsUrl = import.meta.env.VITE_WS_URL
+  if (configuredWsUrl) return configuredWsUrl
+
+  const configuredApiUrl = import.meta.env.VITE_API_URL
+  if (configuredApiUrl) {
+    return configuredApiUrl
+      .replace(/^https:/i, 'wss:')
+      .replace(/^http:/i, 'ws:')
+      .replace(/\/api\/?$/i, '') + '/ws/market'
+  }
+
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${protocol}//${window.location.hostname}:5000/ws/market`
+}
+
+const normalizeMarketCoin = (coin, existingCoin = {}) => {
+  const price = toNumberOrNull(coin.price ?? coin.lastPrice ?? coin.last)
+  const change = toNumberOrNull(
+    coin.change ?? coin.priceChangePercent ?? coin.changePercent
+  )
+
+  return {
+    ...existingCoin,
+    ...coin,
+    price: price ?? existingCoin.price ?? null,
+    change: change ?? existingCoin.change ?? 0,
+    positive: (change ?? existingCoin.change ?? 0) >= 0,
+    high24h: toNumberOrNull(
+      coin.high24h ?? coin.highPrice ?? coin.high ?? existingCoin.high24h
+    ),
+    low24h: toNumberOrNull(
+      coin.low24h ?? coin.lowPrice ?? coin.low ?? existingCoin.low24h
+    ),
+    volume24h: toNumberOrNull(
+      coin.volume24h ?? coin.quoteVolume ?? coin.volume ?? existingCoin.volume24h
+    ),
+    marketCap: toNumberOrNull(coin.marketCap ?? existingCoin.marketCap),
+  }
 }
 
 function MarketData() {
@@ -89,123 +125,126 @@ function MarketData() {
   const [futuresLoading, setFuturesLoading] = useState(false)
   const [futuresError, setFuturesError] = useState('')
 
-  // Fetch market capitalization once.
+  // Load real Spot prices and 24-hour statistics on the first render.
   useEffect(() => {
     let isActive = true
 
-    const fetchMarketCaps = async () => {
+    const fetchMarketCoins = async () => {
       try {
         const marketCoins = await getMarketCoins()
+        if (!isActive || !Array.isArray(marketCoins) || !marketCoins.length) return
 
-        if (!isActive || !marketCoins?.length) return
-
-        setCoins((currentCoins) =>
-          currentCoins.map((coin) => {
-            const updatedCoin = marketCoins.find(
-              (item) => item.symbol === coin.symbol
+        setCoins((currentCoins) => {
+          const updatedCoins = currentCoins.map((currentCoin) => {
+            const incomingCoin = marketCoins.find(
+              (item) => item.symbol === currentCoin.symbol
             )
-
-            return {
-              ...coin,
-              marketCap: updatedCoin?.marketCap ?? coin.marketCap ?? null,
-            }
+            return incomingCoin
+              ? normalizeMarketCoin(incomingCoin, currentCoin)
+              : currentCoin
           })
-        )
 
-        setSelectedCoin((currentCoin) => {
-          const updatedCoin = marketCoins.find(
-            (item) => item.symbol === currentCoin.symbol
+          setSelectedCoin((currentSelected) =>
+            updatedCoins.find((coin) => coin.symbol === currentSelected.symbol) ||
+            currentSelected
           )
-
-          return updatedCoin
-            ? {
-                ...currentCoin,
-                marketCap: updatedCoin.marketCap ?? null,
-              }
-            : currentCoin
+          return updatedCoins
         })
+
+        setLastMarketUpdate(new Date())
       } catch (error) {
-        console.error('Market Cap Fetch Error:', error)
+        console.error('Initial Market Data Fetch Error:', error)
       }
     }
 
-    fetchMarketCaps()
-
+    fetchMarketCoins()
     return () => {
       isActive = false
     }
   }, [])
 
-  // Connect to the existing backend Spot market WebSocket.
+  // Connect using the configured Railway WebSocket URL in production.
   useEffect(() => {
     let isActive = true
-    let marketSocket
+    let marketSocket = null
+    let reconnectTimer = null
+    let reconnectAttempts = 0
 
-    try {
-      const protocol =
-        window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const connectMarketSocket = () => {
+      if (!isActive) return
 
-      const socketUrl = `${protocol}//${window.location.hostname}:5000/ws/market`
+      try {
+        marketSocket = new WebSocket(getMarketWebSocketUrl())
 
-      marketSocket = new WebSocket(socketUrl)
+        marketSocket.onopen = () => {
+          reconnectAttempts = 0
+          console.log('Market Data WebSocket connected')
+        }
 
-      marketSocket.onmessage = (event) => {
-        if (!isActive) return
+        marketSocket.onmessage = (event) => {
+          if (!isActive) return
 
-        try {
-          const liveData = JSON.parse(event.data)
+          try {
+            const liveData = JSON.parse(event.data)
+            if (!Array.isArray(liveData.marketCoins) || !liveData.marketCoins.length) {
+              return
+            }
 
-          if (liveData.marketCoins?.length > 0) {
-            setCoins((currentCoins) =>
-              liveData.marketCoins.map((liveCoin) => {
+            setCoins((currentCoins) => {
+              const updatedCoins = liveData.marketCoins.map((liveCoin) => {
                 const existingCoin = currentCoins.find(
                   (coin) => coin.symbol === liveCoin.symbol
                 )
-
-                return {
-                  ...liveCoin,
-                  marketCap: existingCoin?.marketCap ?? null,
-                }
+                return normalizeMarketCoin(liveCoin, existingCoin || {})
               })
-            )
+
+              setSelectedCoin((currentSelected) =>
+                updatedCoins.find((coin) => coin.symbol === currentSelected.symbol) ||
+                currentSelected
+              )
+              return updatedCoins
+            })
 
             setLastMarketUpdate(new Date())
-
-            setSelectedCoin((currentCoin) => {
-              const updatedCoin = liveData.marketCoins.find(
-                (coin) => coin.symbol === currentCoin.symbol
-              )
-
-              if (!updatedCoin) return currentCoin
-
-              return {
-                ...updatedCoin,
-                marketCap: currentCoin.marketCap ?? null,
-              }
-            })
+          } catch (error) {
+            console.error('Live Market Data Parse Error:', error)
           }
-        } catch (error) {
-          console.error('Live Market Data Error:', error)
+        }
+
+        marketSocket.onerror = (error) => {
+          console.error('Market Data WebSocket Error:', error)
+        }
+
+        marketSocket.onclose = () => {
+          if (!isActive) return
+          reconnectAttempts += 1
+          const delay = Math.min(2000 * (2 ** (reconnectAttempts - 1)), 30000)
+          console.warn(`Market Data reconnecting in ${Math.round(delay / 1000)}s`)
+          reconnectTimer = setTimeout(connectMarketSocket, delay)
+        }
+      } catch (error) {
+        console.error('Market WebSocket Setup Error:', error)
+        if (isActive) {
+          reconnectAttempts += 1
+          const delay = Math.min(2000 * (2 ** (reconnectAttempts - 1)), 30000)
+          reconnectTimer = setTimeout(connectMarketSocket, delay)
         }
       }
-
-      marketSocket.onerror = () => {
-        console.error('Market Data WebSocket connection error')
-      }
-    } catch (error) {
-      console.error('Market WebSocket Setup Error:', error)
     }
+
+    connectMarketSocket()
 
     return () => {
       isActive = false
-
+      if (reconnectTimer) clearTimeout(reconnectTimer)
       if (marketSocket) {
+        marketSocket.onclose = null
         marketSocket.close()
       }
     }
   }, [])
 
-  // Fetch initial Futures Open Interest and Funding information.
+  // Refresh Futures Open Interest and Funding data without excessive polling.
   useEffect(() => {
     if (marketType !== 'Futures') return
 
@@ -214,43 +253,27 @@ function MarketData() {
 
     const fetchFuturesData = async (showLoading = false) => {
       if (requestInProgress) return
-
       requestInProgress = true
 
       try {
-        if (showLoading) {
-          setFuturesLoading(true)
-        }
-
+        if (showLoading) setFuturesLoading(true)
         setFuturesError('')
 
         const symbol = selectedCoin.symbol.replace('/', '')
         const data = await getFuturesMarketData(symbol)
-
-        if (isActive) {
-          setFuturesData(data)
-        }
+        if (isActive && data) setFuturesData(data)
       } catch (error) {
         console.error('Futures Data Error:', error)
-
-        if (isActive) {
-          setFuturesError('Unable to load Futures data.')
-        }
+        if (isActive) setFuturesError('Unable to load Futures data.')
       } finally {
         requestInProgress = false
-
-        if (isActive && showLoading) {
-          setFuturesLoading(false)
-        }
+        if (isActive && showLoading) setFuturesLoading(false)
       }
     }
 
+    setFuturesData(null)
     fetchFuturesData(true)
-
-    const refreshInterval = setInterval(
-      () => fetchFuturesData(false),
-      1000
-    )
+    const refreshInterval = setInterval(() => fetchFuturesData(false), 5000)
 
     return () => {
       isActive = false
@@ -263,7 +286,6 @@ function MarketData() {
     if (marketType !== 'Futures') return
 
     const symbol = selectedCoin.symbol.replace('/', '').toLowerCase()
-
     let socket = null
     let reconnectTimer = null
     let isActive = true
@@ -273,10 +295,9 @@ function MarketData() {
       if (!isActive) return
 
       try {
-        const socketUrl =
+        socket = new WebSocket(
           `wss://fstream.binance.com/ws/${symbol}@markPrice@1s`
-
-        socket = new WebSocket(socketUrl)
+        )
 
         socket.onopen = () => {
           reconnectAttempts = 0
@@ -288,39 +309,20 @@ function MarketData() {
 
           try {
             const update = JSON.parse(event.data)
-
             const markPrice = Number(update.p)
             const fundingRate = Number(update.r)
             const nextFundingTime = Number(update.T)
 
-            if (!Number.isFinite(markPrice) || markPrice <= 0) {
-              return
-            }
+            if (!Number.isFinite(markPrice) || markPrice <= 0) return
 
-            setFuturesData((currentData) => {
-              if (!currentData) {
-                return {
-                  markPrice,
-                  fundingRate: Number.isFinite(fundingRate)
-                    ? fundingRate * 100
-                    : 0,
-                  nextFundingTime: Number.isFinite(nextFundingTime)
-                    ? nextFundingTime
-                    : null,
-                }
-              }
-
-              return {
-                ...currentData,
-                markPrice,
-                ...(Number.isFinite(fundingRate)
-                  ? { fundingRate: fundingRate * 100 }
-                  : {}),
-                ...(Number.isFinite(nextFundingTime)
-                  ? { nextFundingTime }
-                  : {}),
-              }
-            })
+            setFuturesData((currentData) => ({
+              ...(currentData || {}),
+              markPrice,
+              ...(Number.isFinite(fundingRate)
+                ? { fundingRate: fundingRate * 100 }
+                : {}),
+              ...(Number.isFinite(nextFundingTime) ? { nextFundingTime } : {}),
+            }))
           } catch (error) {
             console.error('Futures Mark Price Update Error:', error)
           }
@@ -332,31 +334,17 @@ function MarketData() {
 
         socket.onclose = () => {
           if (!isActive) return
-
           reconnectAttempts += 1
-
-          const delay = Math.min(
-            2000 * Math.pow(2, reconnectAttempts - 1),
-            1000
-          )
-
-          console.warn(
-            `Futures Mark Price reconnecting in ${delay / 1000}s`
-          )
-
-          reconnectTimer = setTimeout(
-            connectMarkPriceStream,
-            delay
-          )
+          const delay = Math.min(2000 * (2 ** (reconnectAttempts - 1)), 30000)
+          console.warn(`Futures Mark Price reconnecting in ${Math.round(delay / 1000)}s`)
+          reconnectTimer = setTimeout(connectMarkPriceStream, delay)
         }
       } catch (error) {
         console.error('Futures WebSocket Setup Error:', error)
-
         if (isActive) {
-          reconnectTimer = setTimeout(
-            connectMarkPriceStream,
-            5000
-          )
+          reconnectAttempts += 1
+          const delay = Math.min(2000 * (2 ** (reconnectAttempts - 1)), 30000)
+          reconnectTimer = setTimeout(connectMarkPriceStream, delay)
         }
       }
     }
@@ -365,24 +353,20 @@ function MarketData() {
 
     return () => {
       isActive = false
-
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer)
-      }
-
-      if (
-        socket &&
-        (
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      if (socket) {
+        socket.onclose = null
+        if (
           socket.readyState === WebSocket.OPEN ||
           socket.readyState === WebSocket.CONNECTING
-        )
-      ) {
-        socket.close()
+        ) {
+          socket.close()
+        }
       }
     }
   }, [selectedCoin.symbol, marketType])
 
-  // Fetch Futures 24-hour statistics.
+  // Fetch Futures 24-hour statistics at a moderate interval.
   useEffect(() => {
     if (marketType !== 'Futures') return
 
@@ -391,16 +375,12 @@ function MarketData() {
 
     const fetchFuturesStats = async () => {
       if (requestInProgress) return
-
       requestInProgress = true
 
       try {
         const symbol = selectedCoin.symbol.replace('/', '')
         const data = await getFutures24hMarketStats(symbol)
-
-        if (isActive) {
-          setFuturesStats(data)
-        }
+        if (isActive) setFuturesStats(data)
       } catch (error) {
         console.error('Futures Statistics Error:', error)
       } finally {
@@ -408,9 +388,9 @@ function MarketData() {
       }
     }
 
+    setFuturesStats(null)
     fetchFuturesStats()
-
-    const refreshInterval = setInterval(fetchFuturesStats, 1000)
+    const refreshInterval = setInterval(fetchFuturesStats, 10000)
 
     return () => {
       isActive = false
@@ -418,59 +398,47 @@ function MarketData() {
     }
   }, [selectedCoin.symbol, marketType])
 
-  // Fetch historical candles once when symbol, timeframe or market changes.
-  // Live candle updates are handled by MarketCandlestickChart WebSocket.
+  // Fetch historical candles when symbol, timeframe or market changes.
   useEffect(() => {
     let isActive = true
-
     const symbol = selectedCoin.symbol.replace('/', '')
     const interval = timeframe.toLowerCase()
 
     const fetchCandles = async () => {
+      setCandles([])
       try {
         setChartLoading(true)
         setChartError('')
 
         const data =
           marketType === 'Futures'
-            ? await getFuturesMarketCandles(
-                symbol,
-                interval,
-                CHART_CANDLE_LIMIT
-              )
-            : await getMarketCandles(
-                symbol,
-                interval,
-                CHART_CANDLE_LIMIT
-              )
+            ? await getFuturesMarketCandles(symbol, interval, CHART_CANDLE_LIMIT)
+            : await getMarketCandles(symbol, interval, CHART_CANDLE_LIMIT)
 
-        if (isActive && Array.isArray(data)) {
+        if (!isActive) return
+        if (Array.isArray(data) && data.length) {
           setCandles(data)
+        } else {
+          setChartError('No chart data available for this selection.')
         }
       } catch (error) {
         console.error('Chart Data Error:', error)
-
         if (isActive) {
           setChartError('Unable to load chart data. Please try again.')
         }
       } finally {
-        if (isActive) {
-          setChartLoading(false)
-        }
+        if (isActive) setChartLoading(false)
       }
     }
 
     fetchCandles()
-
     return () => {
       isActive = false
     }
   }, [selectedCoin.symbol, timeframe, marketType])
 
   const filteredCoins = coins.filter((coin) =>
-    `${coin.name} ${coin.symbol}`
-      .toLowerCase()
-      .includes(search.toLowerCase())
+    `${coin.name} ${coin.symbol}`.toLowerCase().includes(search.toLowerCase())
   )
 
   const toggleIndicator = (indicator) => {
@@ -496,7 +464,6 @@ function MarketData() {
           <h1>Market Data</h1>
           <p>Explore cryptocurrency markets and analyze price movements.</p>
         </div>
-
         <div className="market-live-status">
           <span className="status-dot"></span>
           Live Market Data
@@ -522,12 +489,10 @@ function MarketData() {
             <h2>{selectedCoin.symbol}</h2>
             <p>{selectedCoin.name}</p>
           </div>
-
           <div className="selected-price">
             <span className="market-label">Last Price</span>
             <h2>
-              $
-              {formatPrice(
+              ${formatPrice(
                 marketType === 'Futures' && futuresData?.markPrice
                   ? futuresData.markPrice
                   : selectedCoin.price
@@ -544,7 +509,6 @@ function MarketData() {
             <div className="market-panel-heading">
               <h3>Cryptocurrencies</h3>
             </div>
-
             <div className="coin-search">
               <Search size={16} />
               <input
@@ -554,7 +518,6 @@ function MarketData() {
                 onChange={(event) => setSearch(event.target.value)}
               />
             </div>
-
             <div className="market-coin-list">
               {filteredCoins.map((coin) => (
                 <button
@@ -568,7 +531,6 @@ function MarketData() {
                     <strong>{coin.symbol.split('/')[0]}</strong>
                     <span>{coin.name}</span>
                   </div>
-
                   <div className="market-coin-price">
                     <strong>${formatPrice(coin.price)}</strong>
                     <span className={coin.positive ? 'positive' : 'negative'}>
@@ -577,7 +539,6 @@ function MarketData() {
                   </div>
                 </button>
               ))}
-
               {filteredCoins.length === 0 && (
                 <p className="no-coins">No matching coins found.</p>
               )}
@@ -592,7 +553,6 @@ function MarketData() {
                 </h3>
                 <p>{selectedCoin.symbol} · {marketType}</p>
               </div>
-
               <span className="chart-sample-label">Live Binance Chart</span>
             </div>
 
@@ -611,7 +571,7 @@ function MarketData() {
             <div className="market-chart-placeholder">
               {candles.length > 0 ? (
                 <MarketCandlestickChart
-                key={`${marketType}-${selectedCoin.symbol}-${timeframe}`}
+                  key={`${marketType}-${selectedCoin.symbol}-${timeframe}`}
                   candles={candles}
                   symbol={selectedCoin.symbol}
                   timeframe={timeframe}
@@ -653,15 +613,12 @@ function MarketData() {
                 {indicators.map((indicator) => (
                   <button
                     key={indicator}
-                    className={
-                      activeIndicators.includes(indicator) ? 'active' : ''
-                    }
+                    className={activeIndicators.includes(indicator) ? 'active' : ''}
                     onClick={() => toggleIndicator(indicator)}
                   >
                     {indicator}
                   </button>
                 ))}
-
                 <button
                   className={drawingTool === 'horizontal' ? 'active' : ''}
                   onClick={() =>
@@ -672,7 +629,6 @@ function MarketData() {
                 >
                   Horizontal Line
                 </button>
-
                 <button
                   className={drawingTool === 'vertical' ? 'active' : ''}
                   onClick={() =>
@@ -683,7 +639,6 @@ function MarketData() {
                 >
                   Vertical Line
                 </button>
-
                 <button
                   onClick={() => {
                     setDrawingTool(null)
@@ -700,9 +655,7 @@ function MarketData() {
                 {emaPeriods.map((period) => (
                   <button
                     key={period}
-                    className={
-                      selectedEmaPeriods.includes(period) ? 'active' : ''
-                    }
+                    className={selectedEmaPeriods.includes(period) ? 'active' : ''}
                     onClick={() => toggleEmaPeriod(period)}
                   >
                     EMA {period}
@@ -720,10 +673,8 @@ function MarketData() {
                 <h3><Activity size={18} /> Open Interest</h3>
                 <span className="analysis-tag">Futures Data</span>
               </div>
-
               <div className="analysis-value">
                 <span>Current Open Interest (USD)</span>
-
                 <h2>
                   {futuresLoading
                     ? 'Loading...'
@@ -731,13 +682,8 @@ function MarketData() {
                       ? `$${(futuresData.openInterestValue / 1e9).toFixed(2)}B`
                       : '—'}
                 </h2>
-
                 {futuresData?.oiChange24h != null && (
-                  <strong
-                    className={
-                      futuresData.oiChange24h >= 0 ? 'positive' : 'negative'
-                    }
-                  >
+                  <strong className={futuresData.oiChange24h >= 0 ? 'positive' : 'negative'}>
                     {futuresData.oiChange24h >= 0
                       ? <TrendingUp size={15} />
                       : <TrendingDown size={15} />}
@@ -746,20 +692,14 @@ function MarketData() {
                   </strong>
                 )}
               </div>
-
               <div className="analysis-detail-row">
                 <span>24h OI Change</span>
-                <strong
-                  className={
-                    futuresData?.oiChange24h >= 0 ? 'positive' : 'negative'
-                  }
-                >
+                <strong className={futuresData?.oiChange24h >= 0 ? 'positive' : 'negative'}>
                   {futuresData?.oiChange24h != null
                     ? `${futuresData.oiChange24h > 0 ? '+' : ''}${futuresData.oiChange24h.toFixed(2)}%`
                     : '—'}
                 </strong>
               </div>
-
               <div className="analysis-detail-row">
                 <span>Open Interest (Quantity)</span>
                 <strong>
@@ -768,15 +708,11 @@ function MarketData() {
                     : '—'}
                 </strong>
               </div>
-
               <div className="analysis-detail-row">
                 <span>OI History</span>
                 <strong>{futuresData ? 'Hourly data available' : '—'}</strong>
               </div>
-
-              {futuresError && (
-                <p className="negative">{futuresError}</p>
-              )}
+              {futuresError && <p className="negative">{futuresError}</p>}
             </section>
 
             <section className="market-panel analysis-panel">
@@ -784,29 +720,19 @@ function MarketData() {
                 <h3><Clock size={18} /> Funding Rate</h3>
                 <span className="analysis-tag">Futures Data</span>
               </div>
-
               <div className="analysis-value">
                 <span>Current Funding Rate</span>
-
-                <h2
-                  className={
-                    futuresData?.fundingRate >= 0 ? 'positive' : 'negative'
-                  }
-                >
+                <h2 className={futuresData?.fundingRate >= 0 ? 'positive' : 'negative'}>
                   {futuresLoading
                     ? 'Loading...'
                     : futuresData?.fundingRate != null
                       ? `${futuresData.fundingRate > 0 ? '+' : ''}${futuresData.fundingRate.toFixed(4)}%`
                       : '—'}
                 </h2>
-
                 <strong>
-                  {futuresData
-                    ? 'Live Binance funding rate'
-                    : 'Waiting for data'}
+                  {futuresData ? 'Live Binance funding rate' : 'Waiting for data'}
                 </strong>
               </div>
-
               <div className="analysis-detail-row">
                 <span>Next Funding</span>
                 <strong>
@@ -815,7 +741,6 @@ function MarketData() {
                     : '—'}
                 </strong>
               </div>
-
               <div className="analysis-detail-row">
                 <span>Mark Price</span>
                 <strong>
@@ -824,15 +749,11 @@ function MarketData() {
                     : '—'}
                 </strong>
               </div>
-
               <div className="analysis-detail-row">
                 <span>Funding Schedule</span>
                 <strong>Binance schedule</strong>
               </div>
-
-              {futuresError && (
-                <p className="negative">{futuresError}</p>
-              )}
+              {futuresError && <p className="negative">{futuresError}</p>}
             </section>
           </div>
         )}
@@ -842,7 +763,6 @@ function MarketData() {
             <h3>Market Statistics</h3>
             <span className="market-label">Selected Coin</span>
           </div>
-
           <div className="market-statistics-grid">
             <div>
               <span>24h High</span>
@@ -856,7 +776,6 @@ function MarketData() {
                     : '—'}
               </strong>
             </div>
-
             <div>
               <span>24h Low</span>
               <strong>
@@ -869,7 +788,6 @@ function MarketData() {
                     : '—'}
               </strong>
             </div>
-
             <div>
               <span>24h Volume</span>
               <strong>
@@ -882,7 +800,6 @@ function MarketData() {
                     : '—'}
               </strong>
             </div>
-
             <div>
               <span>Market Cap</span>
               <strong>
@@ -891,7 +808,6 @@ function MarketData() {
                   : 'Not Available'}
               </strong>
             </div>
-
             <div>
               <span>Last Updated</span>
               <strong>
