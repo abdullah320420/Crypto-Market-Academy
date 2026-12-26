@@ -22,6 +22,33 @@ const { startFuturesMonitor } = require("./services/futuresMonitor");
 const app = express();
 const server = http.createServer(app);
 
+// Diagnostic: Detect incoming WebSocket upgrade requests
+server.on("upgrade", (request, socket, head) => {
+  console.log("[WS DIAGNOSTIC] Upgrade request received:", {
+    url: request.url,
+    host: request.headers.host,
+    origin: request.headers.origin,
+    upgrade: request.headers.upgrade,
+    connection: request.headers.connection,
+    websocketVersion: request.headers["sec-websocket-version"],
+  });
+
+  socket.on("close", () => {
+    console.log(
+      "[WS DIAGNOSTIC] Upgrade socket closed:",
+      request.url
+    );
+  });
+
+  socket.on("error", (error) => {
+    console.error(
+      "[WS DIAGNOSTIC] Upgrade socket error:",
+      request.url,
+      error.message
+    );
+  });
+});
+
 // Initialize live market WebSocket
 createMarketWebSocket(server);
 
